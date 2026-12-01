@@ -9,34 +9,18 @@ import {
 import { nanoid } from "nanoid";
 import { CONNECTION_STATE, MESSAGE_TYPES } from "../collaboration/protocol";
 
-const COLORS = ["#2563eb", "#dc2626", "#16a34a", "#9333ea", "#ea580c"];
-
-function getIdentity() {
-  const stored = sessionStorage.getItem("drawdb-collaboration-identity");
-  if (stored) {
-    try {
-      return JSON.parse(stored);
-    } catch {
-      sessionStorage.removeItem("drawdb-collaboration-identity");
-    }
-  }
-  const suffix = Math.floor(Math.random() * 900 + 100);
-  const identity = {
-    clientId: nanoid(),
-    displayName: `Guest ${suffix}`,
-    color: COLORS[Math.floor(Math.random() * COLORS.length)],
-  };
-  sessionStorage.setItem(
-    "drawdb-collaboration-identity",
-    JSON.stringify(identity),
-  );
-  return identity;
-}
-
 export const CollabContext = createContext(null);
 
 export default function CollabContextProvider({ children }) {
-  const identityRef = useRef(getIdentity());
+  const identityRef = useRef({
+    clientId: nanoid(),
+    email: "",
+    displayName: "",
+    color: "#2563eb",
+  });
+  const [identity, setIdentity] = useState(identityRef.current);
+  const [sessionDiagramId, setSessionDiagramId] = useState(null);
+  const [historyVersion, setHistoryVersion] = useState(0);
   const socketRef = useRef(null);
   const reconnectRef = useRef(null);
   const reconnectAttemptsRef = useRef(0);
@@ -65,7 +49,8 @@ export default function CollabContextProvider({ children }) {
       return;
     }
     if (message.type === MESSAGE_TYPES.JOINED) {
-      versionRef.current = message.version;
+      identityRef.current = message.participant;
+      setIdentity(message.participant);
       setConnectionState(CONNECTION_STATE.CONNECTED);
       reconnectAttemptsRef.current = 0;
       return;
@@ -74,7 +59,7 @@ export default function CollabContextProvider({ children }) {
       message.type === MESSAGE_TYPES.SNAPSHOT ||
       message.type === MESSAGE_TYPES.RESYNC_REQUIRED
     ) {
-      versionRef.current = message.version;
+      setHistoryVersion((version) => version + 1);
       sessionRef.current?.onSnapshot?.(message);
       if (message.type === MESSAGE_TYPES.RESYNC_REQUIRED) {
         for (const pending of pendingRef.current.values())
@@ -84,7 +69,7 @@ export default function CollabContextProvider({ children }) {
       return;
     }
     if (message.type === MESSAGE_TYPES.OPERATION_APPLIED) {
-      versionRef.current = message.version;
+      setHistoryVersion((version) => version + 1);
       const pending = pendingRef.current.get(message.operationId);
       if (pending) {
         pending.resolve(message);
@@ -172,10 +157,19 @@ export default function CollabContextProvider({ children }) {
           }),
         );
       };
-      socket.onmessage = handleMessage;
+      socket.onmessage = (event) => {
+        if (socketRef.current === socket) handleMessage(event);
+      };
       socket.onclose = () => {
         if (socketRef.current !== socket) return;
         socketRef.current = null;
+        setParticipants([]);
+        setRemoteCursors({});
+        setTableLocks({});
+        for (const pending of pendingRef.current.values())
+          pending.reject(new Error("Connection interrupted"));
+        pendingRef.current.clear();
+        heldLocksRef.current.clear();
         setConnectionState(CONNECTION_STATE.CONNECTING);
         const delay = Math.min(
           1000 * 2 ** reconnectAttemptsRef.current,
@@ -193,16 +187,23 @@ export default function CollabContextProvider({ children }) {
   );
 
   const connect = useCallback(
-    ({ diagramId, version, onSnapshot, onDelta }) => {
+    ({ diagramId, version, onSnapshot, onDelta, prepareHistoryAction }) => {
       if (sessionRef.current?.diagramId === diagramId) {
         sessionRef.current.onSnapshot = onSnapshot;
         sessionRef.current.onDelta = onDelta;
-        versionRef.current = version;
+        sessionRef.current.prepareHistoryAction = prepareHistoryAction;
         return;
       }
       window.clearTimeout(reconnectRef.current);
       socketRef.current?.close();
-      sessionRef.current = { diagramId, onSnapshot, onDelta };
+      sessionRef.current = {
+        diagramId,
+        onSnapshot,
+        onDelta,
+        prepareHistoryAction,
+      };
+      setSessionDiagramId(diagramId);
+      setParticipants([]);
       versionRef.current = version;
       setRemoteCursors({});
       setTableLocks({});
@@ -213,6 +214,7 @@ export default function CollabContextProvider({ children }) {
 
   const disconnect = useCallback(() => {
     sessionRef.current = null;
+    setSessionDiagramId(null);
     window.clearTimeout(reconnectRef.current);
     const socket = socketRef.current;
     socketRef.current = null;
@@ -459,6 +461,15 @@ export default function CollabContextProvider({ children }) {
 
   useEffect(() => disconnect, [disconnect]);
 
+  const prepareHistoryAction = useCallback(
+    () => sessionRef.current?.prepareHistoryAction?.() ?? false,
+    [],
+  );
+  const acceptHistoryResult = useCallback((diagram) => {
+    sessionRef.current?.onSnapshot?.(diagram);
+    setHistoryVersion((version) => version + 1);
+  }, []);
+
   const value = useMemo(
     () => ({
       connect,
@@ -468,7 +479,11 @@ export default function CollabContextProvider({ children }) {
       participants,
       remoteCursors,
       tableLocks,
-      identity: identityRef.current,
+      identity,
+      sessionDiagramId,
+      historyVersion,
+      prepareHistoryAction,
+      acceptHistoryResult,
       versionRef,
       emitDelta,
       emitAwareness,
@@ -482,6 +497,11 @@ export default function CollabContextProvider({ children }) {
       isApplyingRemoteRef,
     }),
     [
+      identity,
+      sessionDiagramId,
+      historyVersion,
+      prepareHistoryAction,
+      acceptHistoryResult,
       connect,
       acquireTableLock,
       acquireTableLocks,

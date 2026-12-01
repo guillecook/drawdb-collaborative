@@ -30,7 +30,7 @@ export default function Sidesheet({ type, onClose }) {
       onCancel={onClose}
       width={420}
       title={<div className="text-lg">{getTitle(type)}</div>}
-      style={{ paddingBottom: "16px" }}
+      style={{ paddingBottom: "16px", maxWidth: "100vw" }}
       bodyStyle={{ padding: "0px" }}
     >
       <div className="sidesheet-theme">{getContent(type)}</div>

@@ -1,0 +1,26 @@
+.drawdb-history {
+  color: var(--semi-color-text-0);
+}
+.drawdb-history .history-muted {
+  color: var(--semi-color-text-2);
+}
+.drawdb-history .history-border {
+  border-color: var(--semi-color-border);
+}
+.drawdb-history .history-surface {
+  color: var(--semi-color-text-0);
+  background: var(--semi-color-fill-0);
+}
+.drawdb-history .history-outside {
+  color: var(--semi-color-warning);
+}
+.drawdb-history .history-recovered {
+  color: var(--semi-color-success);
+}
+.drawdb-history .history-error {
+  color: var(--semi-color-danger);
+}
+.drawdb-history summary:focus-visible {
+  outline: 2px solid var(--semi-color-primary);
+  outline-offset: 3px;
+}
