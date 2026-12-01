@@ -1,9 +1,14 @@
-import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
+import {
+  BrowserRouter,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+} from "react-router-dom";
 import { useLayoutEffect } from "react";
 import Editor from "./pages/Editor";
 import BugReport from "./pages/BugReport";
 import Templates from "./pages/Templates";
-import LandingPage from "./pages/LandingPage";
 import SettingsContextProvider from "./context/SettingsContext";
 import NotFound from "./pages/NotFound";
 
@@ -13,7 +18,7 @@ export default function App() {
       <SettingsContextProvider>
         <RestoreScroll />
         <Routes>
-          <Route path="/" element={<LandingPage />} />
+          <Route path="/" element={<Navigate to="/editor" replace />} />
           <Route path="/editor" element={<Editor />} />
           <Route path="/editor/diagrams/:id" element={<Editor />} />
           <Route path="/diagrams/:id" element={<Editor />} />

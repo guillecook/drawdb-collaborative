@@ -208,6 +208,7 @@ export function createApplication({
 
   const assets = staticPath || path.resolve(__dirname, "../dist");
   if (fs.existsSync(assets)) {
+    app.get("/", (_req, res) => res.redirect("/editor"));
     app.use(express.static(assets));
     app.get("*splat", (_req, res) =>
       res.sendFile(path.join(assets, "index.html")),
