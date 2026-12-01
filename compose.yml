@@ -8,6 +8,9 @@ services:
     environment:
       PORT: 3000
       DATABASE_PATH: /data/drawdb.sqlite
+      CF_ACCESS_ISSUER: ${CF_ACCESS_ISSUER:?Set the Cloudflare Access issuer}
+      CF_ACCESS_AUD: ${CF_ACCESS_AUD:?Set the Cloudflare Access application audience}
+      APP_ORIGIN: ${APP_ORIGIN:?Set the public application origin}
     volumes:
       - drawdb-data:/data
 

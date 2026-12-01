@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 import { createDiagramStore, openDatabase } from "./database.js";
 import { DIAGRAM_ID_PATTERN, isPlainObject } from "./protocol.js";
+import { createAccessAuthenticator } from "./auth.js";
 import { attachCollaborationServer } from "./websocket.js";
 
 /* global process */
@@ -13,13 +14,28 @@ import { attachCollaborationServer } from "./websocket.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MAX_DOCUMENT_BYTES = "2mb";
 
-export function createApplication({ databasePath, staticPath } = {}) {
+export function createApplication({
+  databasePath,
+  staticPath,
+  authenticate = createAccessAuthenticator(),
+} = {}) {
   const database = openDatabase(databasePath);
   const store = createDiagramStore(database);
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
+  app.use("/api", async (req, res, next) => {
+    try {
+      req.actor = await authenticate(req);
+      next();
+    } catch {
+      res.status(401).json({ error: "Authentication required" });
+    }
+  });
   app.use(express.json({ limit: MAX_DOCUMENT_BYTES }));
+  app.get("/api/me", (req, res) =>
+    res.json({ id: req.actor.id, email: req.actor.email }),
+  );
 
   const validId = (req, res, next) => {
     if (!DIAGRAM_ID_PATTERN.test(req.params.id || "")) {
@@ -54,7 +70,16 @@ export function createApplication({ databasePath, staticPath } = {}) {
         res.status(409).json({ error: "Diagram already exists" });
         return;
       }
-      res.status(201).json(store.create({ id, ...req.body }));
+      res
+        .status(201)
+        .json(
+          store.create({
+            id,
+            name: req.body.name,
+            document: req.body.document,
+            actor: req.actor,
+          }),
+        );
     } catch (error) {
       next(error);
     }
@@ -65,15 +90,26 @@ export function createApplication({ databasePath, staticPath } = {}) {
     else res.json(diagram);
   });
   app.put("/api/diagrams/:id", validId, (req, res) => {
-    if (!validPayload(req.body) || !Number.isInteger(req.body.baseVersion)) {
-      res
-        .status(400)
-        .json({
-          error: "A valid name, document, and baseVersion are required",
-        });
+    if (
+      !validPayload(req.body) ||
+      !Number.isInteger(req.body.baseVersion) ||
+      (req.body.operationId !== undefined &&
+        !DIAGRAM_ID_PATTERN.test(req.body.operationId))
+    ) {
+      res.status(400).json({
+        error: "A valid name, document, and baseVersion are required",
+      });
       return;
     }
-    const result = store.updateSnapshot({ id: req.params.id, ...req.body });
+    const result = store.updateSnapshot({
+      id: req.params.id,
+      name: req.body.name,
+      document: req.body.document,
+      baseVersion: req.body.baseVersion,
+      operationId: req.body.operationId,
+      actor: req.actor,
+    });
+    if (result.status === "updated") websocket.publish(result.diagram);
     if (result.status === "not_found")
       res.status(404).json({ error: "Diagram not found" });
     else if (result.status === "conflict") {
@@ -82,10 +118,92 @@ export function createApplication({ databasePath, staticPath } = {}) {
         .json({ error: "Version conflict", diagram: result.diagram });
     } else res.json(result.diagram);
   });
+  app.get("/api/diagrams/:id/history", validId, (req, res) => {
+    const before =
+      req.query.before === undefined
+        ? Number.MAX_SAFE_INTEGER
+        : Number(req.query.before);
+    const limit = req.query.limit === undefined ? 30 : Number(req.query.limit);
+    if (
+      !Number.isSafeInteger(before) ||
+      before < 1 ||
+      !Number.isInteger(limit) ||
+      limit < 1 ||
+      limit > 100
+    ) {
+      res.status(400).json({ error: "Invalid history pagination" });
+      return;
+    }
+    const history = store.history(req.params.id, { before, limit });
+    if (!history) res.status(404).json({ error: "Diagram not found" });
+    else res.json(history);
+  });
+  app.get("/api/diagrams/:id/history/:version", validId, (req, res) => {
+    const revision = store.getRevision(
+      req.params.id,
+      Number(req.params.version),
+    );
+    if (!revision) res.status(404).json({ error: "Version not found" });
+    else res.json(revision);
+  });
+  const validAction = (body) =>
+    isPlainObject(body) &&
+    ["restore", "reapply"].includes(body.action) &&
+    Number.isSafeInteger(body.sourceVersion) &&
+    body.sourceVersion > 0 &&
+    (body.action !== "reapply" || typeof body.changeId === "string");
+  app.post("/api/diagrams/:id/history/preview", validId, (req, res) => {
+    if (!validAction(req.body)) {
+      res.status(400).json({ error: "Invalid history action" });
+      return;
+    }
+    const result = store.preview({
+      id: req.params.id,
+      action: req.body.action,
+      sourceVersion: req.body.sourceVersion,
+      changeId: req.body.changeId,
+    });
+    if (result.status === "not_found")
+      res.status(404).json({ error: result.message });
+    else {
+      delete result.diagram;
+      res.json(result);
+    }
+  });
+  app.post("/api/diagrams/:id/history/confirm", validId, (req, res) => {
+    if (
+      !validAction(req.body) ||
+      !Number.isSafeInteger(req.body.baseVersion) ||
+      !DIAGRAM_ID_PATTERN.test(req.body.operationId || "")
+    ) {
+      res.status(400).json({ error: "Invalid history confirmation" });
+      return;
+    }
+    const result = store.confirm({
+      id: req.params.id,
+      action: req.body.action,
+      sourceVersion: req.body.sourceVersion,
+      changeId: req.body.changeId,
+      baseVersion: req.body.baseVersion,
+      operationId: req.body.operationId,
+      actor: req.actor,
+    });
+    if (result.status === "not_found")
+      res.status(404).json({ error: "Version not found" });
+    else if (["conflict", "already_applied"].includes(result.status))
+      res.status(409).json({ error: result.message || "Review a new preview" });
+    else {
+      if (result.status === "updated") websocket.publish(result.diagram);
+      res.json({ diagram: result.diagram });
+    }
+  });
   app.delete("/api/diagrams/:id", validId, (req, res) => {
     if (!store.delete(req.params.id))
       res.status(404).json({ error: "Diagram not found" });
-    else res.status(204).end();
+    else {
+      websocket.removeDiagram(req.params.id);
+      res.status(204).end();
+    }
   });
 
   const assets = staticPath || path.resolve(__dirname, "../dist");
@@ -106,7 +224,7 @@ export function createApplication({ databasePath, staticPath } = {}) {
   });
 
   const server = http.createServer(app);
-  const websocket = attachCollaborationServer(server, store);
+  const websocket = attachCollaborationServer(server, store, authenticate);
   return { app, server, websocket, database, store };
 }
 

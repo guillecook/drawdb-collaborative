@@ -30,11 +30,38 @@ export const diagramApi = {
       body: JSON.stringify({ id, name, document }),
     });
   },
-  update(id, { name, document, baseVersion }) {
+  update(
+    id,
+    { name, document, baseVersion, operationId = crypto.randomUUID() },
+  ) {
     return request(`/api/diagrams/${encodeURIComponent(id)}`, {
       method: "PUT",
       headers: JSON_HEADERS,
-      body: JSON.stringify({ name, document, baseVersion }),
+      body: JSON.stringify({ name, document, baseVersion, operationId }),
+    });
+  },
+  history(id, { before, limit = 30 } = {}) {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (before) query.set("before", String(before));
+    return request(`/api/diagrams/${encodeURIComponent(id)}/history?${query}`);
+  },
+  historyRevision(id, version) {
+    return request(
+      `/api/diagrams/${encodeURIComponent(id)}/history/${version}`,
+    );
+  },
+  previewHistory(id, action) {
+    return request(`/api/diagrams/${encodeURIComponent(id)}/history/preview`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(action),
+    }).then((preview) => ({ ...preview, operationId: crypto.randomUUID() }));
+  },
+  confirmHistory(id, action) {
+    return request(`/api/diagrams/${encodeURIComponent(id)}/history/confirm`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(action),
     });
   },
   delete(id) {

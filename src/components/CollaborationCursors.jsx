@@ -46,7 +46,7 @@ export default function CollaborationCursors() {
           className="ml-1 rounded px-1.5 py-0.5 text-xs text-white"
           style={{ backgroundColor: participant.color }}
         >
-          {participant.displayName}
+          {participant.email}
         </span>
       </div>
     );

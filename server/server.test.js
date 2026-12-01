@@ -54,8 +54,8 @@ test("diagram persistence enforces optimistic versions and operation IDs", () =>
 
   const duplicate = store.updateSnapshot({
     id: "diagram-1",
-    name: "Duplicate",
-    document: {},
+    name: "Updated",
+    document: { tables: [{ id: "table-1" }] },
     baseVersion: 1,
     operationId: "operation-1",
   });
@@ -141,7 +141,14 @@ test("table edit leases are exclusive and expire", () => {
 });
 
 test("WebSocket table locks reject concurrent edits", async (t) => {
-  const application = createApplication({ databasePath: ":memory:" });
+  const application = createApplication({
+    databasePath: ":memory:",
+    authenticate: async () => ({
+      id: "tester",
+      email: "tester@example.com",
+      expiresAt: Date.now() + 60000,
+    }),
+  });
   application.store.create({
     id: "diagram-lock-test",
     name: "Lock test",
@@ -175,10 +182,10 @@ test("WebSocket table locks reject concurrent edits", async (t) => {
         participant: { clientId, displayName: clientId, color: "#000" },
       }),
     );
-    await joined;
+    return (await joined).participant;
   };
-  await join(clientA, "client-a");
-  await join(clientB, "client-b");
+  const identityA = await join(clientA, "client-a");
+  const identityB = await join(clientB, "client-b");
 
   const grantedA = waitForMessage(
     clientA,
@@ -211,7 +218,7 @@ test("WebSocket table locks reject concurrent edits", async (t) => {
       requestId: "request-b",
     }),
   );
-  assert.equal((await deniedB).lock.clientId, "client-a");
+  assert.equal((await deniedB).lock.clientId, identityA.clientId);
 
   const previewRejected = waitForMessage(
     clientB,
@@ -252,5 +259,5 @@ test("WebSocket table locks reject concurrent edits", async (t) => {
       requestId: "request-b-after-release",
     }),
   );
-  assert.equal((await grantedB).lock.clientId, "client-b");
+  assert.equal((await grantedB).lock.clientId, identityB.clientId);
 });

@@ -8,6 +8,7 @@ import { CanvasContextProvider } from "../context/CanvasContext";
 import SidePanel from "./EditorSidePanel/SidePanel";
 import { DB, State } from "../data/constants";
 import { db } from "../data/db";
+import { snapshotKey } from "../utils/diagramSnapshot";
 import { diagramApi } from "../api/diagrams";
 import {
   useLayout,
@@ -56,6 +57,16 @@ export default function WorkSpace({ forcedDiagramId } = {}) {
   const loadedIdRef = useRef(null);
   const saveTimerRef = useRef(null);
   const applyingRemoteRef = useRef(false);
+  const savedKeyRef = useRef(null);
+  const currentSnapshotRef = useRef(null);
+  const saveInFlightRef = useRef(null);
+  const savingKeyRef = useRef(null);
+  const pendingRemoteRef = useRef(null);
+  const receiveSnapshotRef = useRef(null);
+  const prepareHistoryActionRef = useRef(null);
+  const [pendingRemote, setPendingRemote] = useState(null);
+  const [draftError, setDraftError] = useState("");
+  const [retainedDraft, setRetainedDraft] = useState(null);
   const { layout, setLayout } = useLayout();
   const { settings } = useSettings();
   const { types, setTypes } = useTypes();
@@ -80,6 +91,8 @@ export default function WorkSpace({ forcedDiagramId } = {}) {
     connectionState,
     participants,
     versionRef,
+    identity,
+    acceptHistoryResult,
   } = useCollab();
   const { t, i18n } = useTranslation();
   const { id: routeDiagramId } = useParams();
@@ -113,9 +126,15 @@ export default function WorkSpace({ forcedDiagramId } = {}) {
     [database, tables, relationships, notes, areas, transform, enums, types],
   );
 
+  currentSnapshotRef.current = { name: title, document: buildDocument() };
+
   const applyDiagramState = useCallback(
     (serverDiagram, { remote = false } = {}) => {
       const diagram = serverDiagram.document ?? serverDiagram;
+      savedKeyRef.current = snapshotKey(
+        serverDiagram.name ?? diagram.name ?? "Untitled diagram",
+        diagram,
+      );
       applyingRemoteRef.current = true;
       versionRef.current = serverDiagram.version ?? versionRef.current;
       setDatabase(diagram.database || DB.GENERIC);
@@ -152,53 +171,149 @@ export default function WorkSpace({ forcedDiagramId } = {}) {
     ],
   );
 
+  const receiveSnapshot = useCallback(
+    (snapshot) => {
+      const incomingKey = snapshotKey(
+        snapshot.name,
+        snapshot.document ?? snapshot,
+      );
+      if (incomingKey === savingKeyRef.current) {
+        savedKeyRef.current = incomingKey;
+        versionRef.current = snapshot.version;
+        return;
+      }
+      const local = currentSnapshotRef.current;
+      const dirty =
+        savedKeyRef.current &&
+        snapshotKey(local.name, local.document) !== savedKeyRef.current;
+      if (dirty || pendingRemoteRef.current) {
+        if (
+          pendingRemoteRef.current &&
+          snapshot.version <= pendingRemoteRef.current.version
+        )
+          return;
+        window.clearTimeout(saveTimerRef.current);
+        pendingRemoteRef.current = snapshot;
+        setPendingRemote(snapshot);
+        try {
+          setRetainedDraft(local);
+          localStorage.setItem(
+            `drawdb-draft-${loadedDiagramId}`,
+            JSON.stringify({
+              ...local,
+              baseVersion: versionRef.current,
+              savedAt: new Date().toISOString(),
+            }),
+          );
+          setDraftError("");
+        } catch {
+          setDraftError(
+            t(
+              "history_draft_storage_error",
+              "Download your draft before loading the shared version.",
+            ),
+          );
+        }
+        setSaveState(State.ERROR);
+        return;
+      }
+      applyDiagramState(snapshot, { remote: true });
+      setSaveState(State.SAVED);
+      setLastSaved(new Date().toLocaleString());
+    },
+    [applyDiagramState, loadedDiagramId, setSaveState, t, versionRef],
+  );
+
   const save = useCallback(async () => {
+    if (pendingRemoteRef.current) return false;
+    if (saveInFlightRef.current) return saveInFlightRef.current;
+    const snapshot = currentSnapshotRef.current;
+    const key = snapshotKey(snapshot.name, snapshot.document);
     const isNew = isTemplate || !loadedDiagramId || loadedDiagramId === "blank";
     const targetId = isNew
       ? (pendingNewIdRef.current ??= uuidv4())
       : loadedDiagramId;
-    try {
-      if (isNew) {
-        const created = await diagramApi.create({
-          id: targetId,
-          name: title,
-          document: buildDocument(),
-        });
-        versionRef.current = created.version;
-        pendingNewIdRef.current = null;
-        navigate(`/diagrams/${targetId}`, { replace: true });
-      } else if (connectionState === "connected") {
-        await sendSnapshot(title, buildDocument());
-      } else {
-        const updated = await diagramApi.update(targetId, {
-          name: title,
-          document: buildDocument(),
-          baseVersion: versionRef.current,
-        });
+    savingKeyRef.current = key;
+    const operation = (async () => {
+      try {
+        let updated;
+        if (isNew) {
+          updated = await diagramApi.create({ id: targetId, ...snapshot });
+          pendingNewIdRef.current = null;
+          navigate(`/diagrams/${targetId}`, { replace: true });
+        } else if (connectionState === "connected") {
+          updated = await sendSnapshot(snapshot.name, snapshot.document);
+        } else {
+          updated = await diagramApi.update(targetId, {
+            ...snapshot,
+            baseVersion: versionRef.current,
+            operationId: uuidv4(),
+          });
+          acceptHistoryResult(updated);
+        }
         versionRef.current = updated.version;
+        savedKeyRef.current = key;
+        const latest = currentSnapshotRef.current;
+        setSaveState(
+          snapshotKey(latest.name, latest.document) === key
+            ? State.SAVED
+            : State.SAVING,
+        );
+        setLastSaved(new Date().toLocaleString());
+        return true;
+      } catch (error) {
+        if (error.diagram) receiveSnapshot(error.diagram);
+        setSaveState(State.ERROR);
+        return false;
+      } finally {
+        savingKeyRef.current = null;
+        saveInFlightRef.current = null;
       }
-      setSaveState(State.SAVED);
-      setLastSaved(new Date().toLocaleString());
-    } catch (error) {
-      if (error.diagram) applyDiagramState(error.diagram, { remote: true });
-      console.warn("server autosave failed:", error);
-      setSaveState(State.ERROR);
-    }
+    })();
+    saveInFlightRef.current = operation;
+    return operation;
   }, [
-    buildDocument,
-    title,
-    setSaveState,
     isTemplate,
     loadedDiagramId,
     navigate,
     connectionState,
     sendSnapshot,
     versionRef,
-    applyDiagramState,
+    setSaveState,
+    acceptHistoryResult,
+    receiveSnapshot,
   ]);
+
+  const prepareHistoryAction = useCallback(async () => {
+    if (pendingRemoteRef.current) return false;
+    if (saveInFlightRef.current && !(await saveInFlightRef.current))
+      return false;
+    const snapshot = currentSnapshotRef.current;
+    if (snapshotKey(snapshot.name, snapshot.document) === savedKeyRef.current)
+      return true;
+    if (!(await save())) return false;
+    const latest = currentSnapshotRef.current;
+    return snapshotKey(latest.name, latest.document) === savedKeyRef.current;
+  }, [save]);
+
+  receiveSnapshotRef.current = receiveSnapshot;
+  prepareHistoryActionRef.current = prepareHistoryAction;
 
   const load = useCallback(async () => {
     const previousLoadedId = loadedIdRef.current;
+    if (previousLoadedId !== loadedDiagramId) {
+      savedKeyRef.current = null;
+      pendingRemoteRef.current = null;
+      setPendingRemote(null);
+      try {
+        const retained = JSON.parse(
+          localStorage.getItem(`drawdb-draft-${loadedDiagramId}`) || "null",
+        );
+        setRetainedDraft(retained);
+      } catch {
+        setRetainedDraft(null);
+      }
+    }
     loadedIdRef.current = loadedDiagramId ?? null;
 
     const resetEditorState = () => {
@@ -225,11 +340,8 @@ export default function WorkSpace({ forcedDiagramId } = {}) {
         connect({
           diagramId: id,
           version: diagram.version,
-          onSnapshot: (snapshot) => {
-            applyDiagramState(snapshot, { remote: true });
-            setSaveState(State.SAVED);
-            setLastSaved(new Date().toLocaleString());
-          },
+          onSnapshot: (snapshot) => receiveSnapshotRef.current(snapshot),
+          prepareHistoryAction: () => prepareHistoryActionRef.current(),
           onDelta: (operation) => {
             if (operation?.type !== "table.move") return;
             const { id: tableId, x, y } = operation.payload;
@@ -307,6 +419,19 @@ export default function WorkSpace({ forcedDiagramId } = {}) {
     loadedDiagramId,
   ]);
 
+  const downloadDraft = (draft) => {
+    const blob = new Blob(
+      [JSON.stringify({ name: draft.name, ...draft.document }, null, 2)],
+      { type: "application/json" },
+    );
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "drawdb-local-draft.json";
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
   const returnToCurrentDiagram = async () => {
     await load();
     setLayout((prev) => ({ ...prev, readOnly: false }));
@@ -322,7 +447,8 @@ export default function WorkSpace({ forcedDiagramId } = {}) {
       tables?.length === 0 &&
       areas?.length === 0 &&
       notes?.length === 0 &&
-      types?.length === 0
+      types?.length === 0 &&
+      !savedKeyRef.current
     )
       return;
 
@@ -353,7 +479,7 @@ export default function WorkSpace({ forcedDiagramId } = {}) {
 
   useEffect(() => {
     if (layout.readOnly) return;
-    if (saveState !== State.SAVING) return;
+    if (saveState !== State.SAVING || pendingRemoteRef.current) return;
     if (applyingRemoteRef.current) return;
     window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(save, 600);
@@ -401,7 +527,14 @@ export default function WorkSpace({ forcedDiagramId } = {}) {
           </CanvasContextProvider>
           <Slot name="canvas-overlay" />
           {isDiagram && loadedDiagramId && (
-            <div className="pointer-events-none absolute right-3 top-3 z-40 flex items-center gap-2 rounded-full border border-zinc-200 bg-white/90 px-3 py-1.5 text-xs text-zinc-800 shadow-sm dark:border-zinc-700 dark:bg-zinc-900/90 dark:text-zinc-100">
+            <div
+              style={{
+                color: "var(--semi-color-text-0)",
+                backgroundColor: "var(--semi-color-bg-2)",
+                borderColor: "var(--semi-color-border)",
+              }}
+              className="absolute right-3 top-3 z-40 max-w-[calc(100%-1.5rem)] flex items-center gap-2 rounded-full border border-zinc-200 bg-white/90 px-3 py-1.5 text-xs text-zinc-800 shadow-sm dark:border-zinc-700 dark:bg-zinc-900/90 dark:text-zinc-100"
+            >
               <span
                 className={`h-2 w-2 rounded-full ${
                   connectionState === "connected"
@@ -411,16 +544,35 @@ export default function WorkSpace({ forcedDiagramId } = {}) {
                       : "bg-red-500"
                 }`}
               />
-              <span>
-                {t(`collaboration_${connectionState}`, connectionState)}
+              <span
+                className="max-h-24 overflow-auto break-all"
+                aria-live="polite"
+              >
+                {connectionState === "connected"
+                  ? [
+                      ...new Map(
+                        participants.map((participant) => [
+                          participant.email.toLowerCase(),
+                          participant,
+                        ]),
+                      ).values(),
+                    ]
+                      .map(
+                        (participant) =>
+                          `${participant.email}${participant.email.toLowerCase() === identity.email.toLowerCase() ? ` (${t("history_you", "you")})` : ""}`,
+                      )
+                      .join(", ")
+                  : connectionState === "connecting"
+                    ? t("history_reconnecting", "Reconnecting…")
+                    : t("collaboration_disconnected", "Disconnected")}
               </span>
-              {participants.length > 0 && (
-                <span className="text-zinc-600 dark:text-zinc-300">
-                  {t("collaboration_participants", {
-                    count: participants.length,
-                  })}
-                </span>
-              )}
+            </div>
+          )}
+          {retainedDraft && !pendingRemote && (
+            <div className="absolute right-3 top-16 z-40">
+              <Button size="small" onClick={() => downloadDraft(retainedDraft)}>
+                {t("history_download_draft", "Download my draft")}
+              </Button>
             </div>
           )}
           {layout.toolbar && (
@@ -502,6 +654,43 @@ export default function WorkSpace({ forcedDiagramId } = {}) {
             </div>
           ))}
         </div>
+      </Modal>
+      <Modal
+        visible={Boolean(pendingRemote)}
+        title={t("history_shared_changed", "The shared diagram changed")}
+        closable={false}
+        maskClosable={false}
+        footer={
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              onClick={() => {
+                downloadDraft(currentSnapshotRef.current);
+              }}
+            >
+              {t("history_download_draft", "Download my draft")}
+            </Button>
+            <Button
+              type="primary"
+              onClick={() => {
+                const latest = pendingRemoteRef.current;
+                pendingRemoteRef.current = null;
+                setPendingRemote(null);
+                applyDiagramState(latest);
+                setSaveState(State.SAVED);
+              }}
+            >
+              {t("history_load_shared", "Load shared version")}
+            </Button>
+          </div>
+        }
+      >
+        <p>
+          {t(
+            "history_draft_retained",
+            "You have unsaved changes. Your local draft has been retained in this browser. Download it to recover it later, then load the shared version to continue.",
+          )}
+        </p>
+        {draftError && <p role="alert">{draftError}</p>}
       </Modal>
       <Modal
         visible={showRestoreModal}
