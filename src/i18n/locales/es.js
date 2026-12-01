@@ -24,6 +24,9 @@ const es = {
     template_saved: "¡Plantilla guardada!",
     rename: "Renombrar",
     delete_diagram: "Eliminar diagrama",
+    delete_diagram_named: "Eliminar {{name}}",
+    delete_diagram_and_history:
+      "¿Eliminar definitivamente «{{name}}» y su historial de versiones?",
     are_you_sure_delete_diagram:
       "¿Estás seguro de que quieres eliminar este diagrama? Esta operación es irreversible.",
     oops_smth_went_wrong: "Ups! Algo salió mal.",

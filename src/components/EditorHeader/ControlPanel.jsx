@@ -89,6 +89,7 @@ import { DateTime } from "luxon";
 import ConfigureCustomTypes from "./ConfigureCustomTypes";
 import { useDiagramList } from "./Modal/Open/hooks/useDiagramList";
 import { mergeDiagrams, sortDiagrams } from "./Modal/Open/diagram";
+import useDiagramAdmin from "../../hooks/useDiagramAdmin";
 
 export default function ControlPanel({
   title,
@@ -97,6 +98,7 @@ export default function ControlPanel({
   toolbarContainer,
 }) {
   const { id: diagramId } = useParams();
+  const isAdmin = useDiagramAdmin();
 
   const [modal, setModal] = useState(MODAL.NONE);
   const [sidesheet, setSidesheet] = useState(SIDESHEET.NONE);
@@ -142,7 +144,7 @@ export default function ControlPanel({
   const { selectedElement, setSelectedElement } = useSelect();
   const { transform, setTransform } = useTransform();
   const { t, i18n } = useTranslation();
-  const { version, gistId, setGistId } = useContext(IdContext);
+  const { version, gistId } = useContext(IdContext);
   const isTemplate = useMatch("/editor/templates/:id");
   const navigate = useNavigateWithParams();
 
@@ -985,22 +987,12 @@ export default function ControlPanel({
       delete_diagram: {
         warning: {
           title: t("delete_diagram"),
-          message: t("are_you_sure_delete_diagram"),
+          message: t("delete_diagram_and_history", { name: title }),
         },
         function: async () => {
           try {
             await diagramApi.delete(diagramId);
-            setTitle("Untitled diagram");
-            setTables([]);
-            setRelationships([]);
-            setAreas([]);
-            setNotes([]);
-            setTypes([]);
-            setEnums([]);
-            setUndoStack([]);
-            setRedoStack([]);
-            setGistId("");
-            navigate("/editor/templates/blank", { replace: true });
+            navigate("/editor", { replace: true });
           } catch {
             Toast.error(t("oops_smth_went_wrong"));
           }
@@ -2006,6 +1998,12 @@ export default function ControlPanel({
                     render={
                       <Dropdown.Menu className="menu max-h-[calc(100vh-80px)] overflow-auto">
                         {Object.keys(menu[category]).map((item, index) => {
+                          if (
+                            item === "delete_diagram" &&
+                            (!isAdmin || !diagramId || isTemplate)
+                          ) {
+                            return null;
+                          }
                           if (menu[category][item].children) {
                             return (
                               <Dropdown

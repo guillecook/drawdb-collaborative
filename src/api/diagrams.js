@@ -16,6 +16,9 @@ async function request(url, options) {
 }
 
 export const diagramApi = {
+  me() {
+    return request("/api/me");
+  },
   async list() {
     const result = await request("/api/diagrams");
     return result.diagrams;

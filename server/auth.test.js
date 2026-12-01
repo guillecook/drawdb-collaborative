@@ -219,3 +219,40 @@ test("verified presence separates connections and binds cursors and edits to the
     1,
   );
 });
+
+test("only verified administrators can delete diagrams", async (t) => {
+  const { url, token, application } = await setup(t);
+  application.database
+    .prepare("INSERT INTO admin_users (email) VALUES (?)")
+    .run("admin@example.com");
+  application.store.create({
+    id: "diagram",
+    name: "Diagram",
+    document: { tables: [] },
+    actor: { id: "editor@example.com", email: "editor@example.com" },
+  });
+
+  const endpoint = `${url}/api/diagrams/diagram`;
+  const [adminToken, editorToken] = await Promise.all([
+    token("Admin@example.com"),
+    token("editor@example.com"),
+  ]);
+  const adminHeaders = { "cf-access-jwt-assertion": adminToken };
+  const editorHeaders = { "cf-access-jwt-assertion": editorToken };
+
+  const admin = await fetch(`${url}/api/me`, { headers: adminHeaders });
+  const editor = await fetch(`${url}/api/me`, { headers: editorHeaders });
+  assert.equal((await admin.json()).isAdmin, true);
+  assert.equal((await editor.json()).isAdmin, false);
+  assert.equal((await fetch(endpoint, { method: "DELETE" })).status, 401);
+  assert.equal(
+    (await fetch(endpoint, { method: "DELETE", headers: editorHeaders })).status,
+    403,
+  );
+  assert.equal((await fetch(endpoint, { headers: editorHeaders })).status, 200);
+  assert.equal(
+    (await fetch(endpoint, { method: "DELETE", headers: adminHeaders })).status,
+    204,
+  );
+  assert.equal((await fetch(endpoint, { headers: editorHeaders })).status, 404);
+});

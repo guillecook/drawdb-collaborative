@@ -20,6 +20,9 @@ export function openDatabase(
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
   db.exec(`
+    CREATE TABLE IF NOT EXISTS admin_users (
+      email TEXT NOT NULL PRIMARY KEY COLLATE NOCASE
+    );
     CREATE TABLE IF NOT EXISTS diagrams (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, document TEXT NOT NULL,
       version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL

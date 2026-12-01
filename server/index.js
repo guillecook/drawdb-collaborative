@@ -21,6 +21,8 @@ export function createApplication({
 } = {}) {
   const database = openDatabase(databasePath);
   const store = createDiagramStore(database);
+  const findAdmin = database.prepare("SELECT 1 FROM admin_users WHERE email = ?");
+  const isAdmin = (actor) => Boolean(findAdmin.get(actor.email));
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
@@ -34,7 +36,11 @@ export function createApplication({
   });
   app.use(express.json({ limit: MAX_DOCUMENT_BYTES }));
   app.get("/api/me", (req, res) =>
-    res.json({ id: req.actor.id, email: req.actor.email }),
+    res.set("Cache-Control", "no-store").json({
+      id: req.actor.id,
+      email: req.actor.email,
+      isAdmin: isAdmin(req.actor),
+    }),
   );
 
   const validId = (req, res, next) => {
@@ -198,6 +204,10 @@ export function createApplication({
     }
   });
   app.delete("/api/diagrams/:id", validId, (req, res) => {
+    if (!isAdmin(req.actor)) {
+      res.status(403).json({ error: "Only administrators can delete diagrams" });
+      return;
+    }
     if (!store.delete(req.params.id))
       res.status(404).json({ error: "Diagram not found" });
     else {

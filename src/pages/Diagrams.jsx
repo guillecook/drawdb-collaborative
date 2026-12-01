@@ -1,8 +1,11 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { Modal, Toast } from "@douyinfe/semi-ui";
+import { diagramApi } from "../api/diagrams";
 import { useDiagramList } from "../components/EditorHeader/Modal/Open/hooks/useDiagramList";
 import { useSettings } from "../hooks";
+import useDiagramAdmin from "../hooks/useDiagramAdmin";
 import logoLight from "../assets/logo_light_160.png";
 import logoDark from "../assets/logo_dark_160.png";
 
@@ -10,6 +13,9 @@ export default function Diagrams() {
   const { t, i18n } = useTranslation();
   const { loading, error, local: diagrams, refresh } = useDiagramList();
   const { settings } = useSettings();
+  const isAdmin = useDiagramAdmin();
+  const [diagramToDelete, setDiagramToDelete] = useState(null);
+  const [deleting, setDeleting] = useState(false);
   const title = t("diagrams");
   const dateFormat = new Intl.DateTimeFormat(i18n.resolvedLanguage, {
     dateStyle: "medium",
@@ -19,6 +25,19 @@ export default function Diagrams() {
   useEffect(() => {
     document.title = `${title} | drawDB`;
   }, [title]);
+
+  async function deleteDiagram() {
+    setDeleting(true);
+    try {
+      await diagramApi.delete(diagramToDelete.diagramId);
+      setDiagramToDelete(null);
+      refresh();
+    } catch {
+      Toast.error(t("oops_smth_went_wrong"));
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   return (
     <div className="min-h-screen bg-[var(--semi-color-bg-1)] text-[var(--semi-color-text-0)]">
@@ -72,17 +91,17 @@ export default function Diagrams() {
             <>
               <div
                 aria-hidden="true"
-                className="grid grid-cols-[1fr_auto] gap-4 px-5 py-3 text-xs font-medium text-[var(--semi-color-text-2)] sm:hidden"
+                className={`grid grid-cols-[1fr_auto] gap-4 px-5 py-3 text-xs font-medium text-[var(--semi-color-text-2)] sm:hidden ${isAdmin ? "pe-16" : ""}`}
               >
                 <span>{t("name")}</span>
                 <span>{t("last_modified")}</span>
               </div>
               <ul className="divide-y divide-[var(--semi-color-border)] border-t border-[var(--semi-color-border)] sm:border-t-0">
                 {diagrams.map((diagram) => (
-                  <li key={diagram.diagramId}>
+                  <li key={diagram.diagramId} className="flex items-center">
                     <Link
                       to={`/diagrams/${encodeURIComponent(diagram.diagramId)}`}
-                      className="grid grid-cols-[auto_1fr_auto] items-center gap-x-4 gap-y-1 px-5 py-4 hover:bg-[var(--semi-color-fill-0)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600 sm:grid-cols-[auto_1fr]"
+                      className="grid min-w-0 flex-1 grid-cols-[auto_1fr_auto] items-center gap-x-4 gap-y-1 px-5 py-4 hover:bg-[var(--semi-color-fill-0)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600 sm:grid-cols-[auto_1fr]"
                     >
                       <span className="grid h-9 w-9 place-items-center rounded-lg bg-[var(--semi-color-primary-light-default)] text-[var(--semi-color-primary)] sm:row-span-2">
                         <i className="bi bi-diagram-3" aria-hidden="true" />
@@ -97,6 +116,19 @@ export default function Diagrams() {
                         {dateFormat.format(new Date(diagram.lastModified))}
                       </time>
                     </Link>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => setDiagramToDelete(diagram)}
+                        aria-label={t("delete_diagram_named", {
+                          name: diagram.name,
+                        })}
+                        title={t("delete_diagram")}
+                        className="me-3 grid h-8 w-8 flex-none place-items-center rounded-md text-[var(--semi-color-text-2)] hover:bg-[var(--semi-color-danger-light-default)] hover:text-[var(--semi-color-danger)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                      >
+                        <i className="bi bi-trash" aria-hidden="true" />
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -104,6 +136,22 @@ export default function Diagrams() {
           )}
         </section>
       </main>
+      <Modal
+        visible={Boolean(diagramToDelete)}
+        title={t("delete_diagram")}
+        onOk={deleteDiagram}
+        onCancel={() => !deleting && setDiagramToDelete(null)}
+        okText={t("delete")}
+        cancelText={t("cancel")}
+        confirmLoading={deleting}
+        closable={!deleting}
+        maskClosable={!deleting}
+        style={{ maxWidth: "calc(100vw - 2rem)" }}
+        okButtonProps={{ theme: "solid", type: "danger" }}
+        cancelButtonProps={{ disabled: deleting }}
+      >
+        {t("delete_diagram_and_history", { name: diagramToDelete?.name })}
+      </Modal>
     </div>
   );
 }

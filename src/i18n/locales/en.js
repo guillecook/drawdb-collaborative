@@ -24,6 +24,9 @@ const en = {
     template_saved: "Template saved!",
     rename: "Rename",
     delete_diagram: "Delete diagram",
+    delete_diagram_named: "Delete {{name}}",
+    delete_diagram_and_history:
+      "Permanently delete “{{name}}” and its version history?",
     are_you_sure_delete_diagram:
       "Are you sure you want to delete this diagram? This operation is irreversible.",
     oops_smth_went_wrong: "Oops! Something went wrong.",
