@@ -160,6 +160,7 @@ const es = {
       "No se puede conectar, las columnas tienen diferentes tipos",
     copied_to_clipboard: "Copiado al portapapeles",
     create_new_diagram: "Crear nuevo diagrama",
+    diagrams: "Diagramas",
     cancel: "Cancelar",
     open_diagram: "Abrir diagrama",
     rename_diagram: "Renombrar diagrama",

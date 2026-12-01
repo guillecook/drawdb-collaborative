@@ -6,6 +6,7 @@ import {
   useLocation,
 } from "react-router-dom";
 import { useLayoutEffect } from "react";
+import Diagrams from "./pages/Diagrams";
 import Editor from "./pages/Editor";
 import BugReport from "./pages/BugReport";
 import Templates from "./pages/Templates";
@@ -19,7 +20,8 @@ export default function App() {
         <RestoreScroll />
         <Routes>
           <Route path="/" element={<Navigate to="/editor" replace />} />
-          <Route path="/editor" element={<Editor />} />
+          <Route path="/editor" element={<Diagrams />} />
+          <Route path="/editor/new" element={<Editor />} />
           <Route path="/editor/diagrams/:id" element={<Editor />} />
           <Route path="/diagrams/:id" element={<Editor />} />
           <Route path="/editor/templates/:id" element={<Editor />} />

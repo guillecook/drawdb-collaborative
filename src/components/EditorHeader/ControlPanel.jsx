@@ -911,7 +911,7 @@ export default function ControlPanel({
         function: () => setModal(MODAL.NEW),
       },
       new_window: {
-        function: () => window.open("/editor", "_blank"),
+        function: () => window.open("/editor/new", "_blank"),
       },
       open: {
         function: open,
@@ -1944,7 +1944,7 @@ export default function ControlPanel({
         style={isRtl(i18n.language) ? { direction: "rtl" } : {}}
       >
         <div className="flex justify-start items-center">
-          <Link to="/">
+          <Link to="/editor" aria-label={t("diagrams")} title={t("diagrams")}>
             <img
               width={54}
               src={icon}
